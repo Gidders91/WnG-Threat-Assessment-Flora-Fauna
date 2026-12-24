@@ -54,7 +54,7 @@
     "canUpload": true,
     "initializationPacks": [
       "tg-taff.items",
-      "tg-faff.tables",
+      "tg-taff.tables",
       "tg-taff.macro"
     ],
     "folder": {
