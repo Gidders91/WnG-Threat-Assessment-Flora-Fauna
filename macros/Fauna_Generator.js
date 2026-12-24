@@ -1,4 +1,4 @@
-// MACRO: W&G Fauna Generator v10.2 (Foundry V14, W&G 8.3)
+// MACRO: W&G Fauna Generator v10.3 (Foundry V14, W&G 8.3)
 // Attributes = archetype + size + random bonus + traits. Everything else is worked out from them, so nothing is padded.
 // Run the Fauna Data Repair macro once before using this version.
 
@@ -70,8 +70,7 @@ const input = await foundry.applications.api.Dialog.wait({
     <div class="form-group"><label>Name</label><input type="text" name="name" placeholder="Auto"></div>
     <div class="form-group"><label>Profile</label>${select("profile", Object.keys(PROFILES))}</div>
     <div class="form-group"><label>Size</label>${select("size", Object.keys(SIZES))}</div>
-    <div class="form-group"><label>World</label>${select("world", Object.keys(WORLDS))}</div>
-    <div class="form-group"><label>Summary to chat</label><input type="checkbox" name="chat" checked></div>`,
+    <div class="form-group"><label>World</label>${select("world", Object.keys(WORLDS))}</div>`,
   buttons: [
     { action: "generate", label: "Generate", icon: "fa-solid fa-dice", default: true,
       callback: (event, button) => new foundry.applications.ux.FormDataExtended(button.form).object },
@@ -231,39 +230,26 @@ const armour = actor.items.getName("Natural Armour");
 for (let i = 0; armour && !armour.system.rating && i < 40; i++) await new Promise(resolve => setTimeout(resolve, 50));
 if (armourSources > 1) await armour.update({ "system.rating": Math.min(8, armour.system.rating + 2 * (armourSources - 1)) });
 
+// ---------- Notes ----------
+const listChanges = changes => Object.entries(changes)
+  .filter(([, value]) => value)
+  .map(([key, value]) => `${game.wng.config.attributes[key]} ${value > 0 ? "+" : ""}${value}`)
+  .join(", ") || "None";
+const traitList = [...traits.values()].map(({ doc, count }) => count > 1 ? `${doc.name} ×${count}` : doc.name).join(", ");
+const notes = `
+  <p><strong>Rolled:</strong> ${sizeName} ${profileName}, ${worldName}, Tier ${tier}</p>
+  ${profile.swarm ? `<p><strong>Mob:</strong> ${rolledSize.mob}</p>` : `<p><strong>Size:</strong> ${listChanges(sizeChange)}</p>`}
+  <p><strong>Random extras:</strong> ${listChanges(randomBonus)}</p>
+  <p><strong>Traits:</strong> ${traitList}</p>`;
+
 // The system doesn't work these out for Threats. Corebook p.37: Wounds = Tier x2 + Toughness, Shock = Willpower + Tier.
 // Each creature in a Mob has 1 Wound (p.325).
 const total = actor.system.attributes;
 const { wounds, shock } = actor.system.combat;
 await actor.update({
   "system.combat.wounds.max": profile.swarm ? 1 : Math.max(2, total.toughness.total + tier * 2 + size.wounds + profile.wounds + wounds.bonus),
-  "system.combat.shock.max": total.willpower.total + tier + shock.bonus
+  "system.combat.shock.max": total.willpower.total + tier + shock.bonus,
+  "system.notes": notes
 });
 
 actor.sheet.render(true);
-
-// ---------- Summary ----------
-if (input.chat) {
-  const { combat } = actor.system;
-  const signed = n => n > 0 ? `+${n}` : n || "";
-  const mob = profile.swarm ? `, Mob of ${rolledSize.mob}` : "";
-  const rows = Object.entries(actor.system.attributes).map(([key, a]) =>
-    `<tr><td>${game.wng.config.attributes[key]}</td><td>${a.base}</td><td>${signed(sizeChange[key])}</td><td>${signed(randomBonus[key])}</td><td>${signed(a.bonus)}</td><td><strong>${a.total}</strong></td></tr>`);
-  const traitList = [...traits.values()].map(({ doc, count }) => count > 1 ? `${doc.name} ×${count}` : doc.name).join(", ");
-
-  ChatMessage.create({
-    whisper: ChatMessage.getWhisperRecipients("GM"),
-    content: `
-      <h3>@UUID[${actor.uuid}]{${actor.name}}</h3>
-      <p>${sizeName} ${profileName}, ${worldName}, Tier ${tier}${mob}</p>
-      <table>
-        <tr><th></th><th>Base</th><th>Size</th><th>Random</th><th>Traits</th><th>Total</th></tr>
-        ${rows.join("")}
-      </table>
-      <p><strong>Defence</strong> ${combat.defence.total}, <strong>Resilience</strong> ${combat.resilience.total}${combat.resilience.armour ? ` (${combat.resilience.armour} AR)` : ""}</p>
-      <p><strong>Wounds</strong> ${combat.wounds.max}, <strong>Shock</strong> ${combat.shock.max}</p>
-      <p><strong>Conviction</strong> ${combat.conviction.total}, <strong>Resolve</strong> ${combat.resolve.total}</p>
-      <p><strong>Speed</strong> ${combat.speed}${combat.fly ? `, <strong>Fly</strong> ${combat.fly}` : ""}</p>
-      <p><strong>Traits</strong> ${traitList}</p>`
-  });
-}
