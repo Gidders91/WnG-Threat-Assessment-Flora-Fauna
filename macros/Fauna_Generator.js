@@ -1,6 +1,6 @@
-// MACRO: W&G Fauna Generator v10.3 (Foundry V14, W&G 8.3)
+// MACRO: W&G Fauna Generator v10.4 (Foundry V14, W&G 8.3)
 // Attributes = archetype + size + random bonus + traits. Everything else is worked out from them, so nothing is padded.
-// Run the Fauna Data Repair macro once before using this version.
+// Run the Fauna Data Repair macro before using this version.
 
 const RANDOM = "Random Roll";
 const TOKEN_IMG = "modules/wng-core/assets/tokens/scum-generic.webp";
@@ -43,6 +43,9 @@ const WORLDS = {
 
 // Skills a beast relies on. These gain +1 rating per Tier.
 const BEAST_SKILLS = ["athletics", "awareness", "stealth", "survival", "weaponSkill"];
+
+// Tier 1 Adversaries are small and weak, so each gets one of these on top of its rolled traits
+const KILLER_TRAITS = ["Venomous", "Paralytic", "Projectile Attack", "Lethal Defences"];
 
 // ---------- Compendiums ----------
 const tablePack = game.packs.get("tg-taff.tables");
@@ -104,15 +107,20 @@ function maxStacks(doc) {
 }
 
 const traits = new Map();
+function addTrait(doc) {
+  const trait = traits.get(doc.name) ?? { doc, count: 0 };
+  if (trait.count >= maxStacks(doc)) return false;
+  trait.count++;
+  traits.set(doc.name, trait);
+  return true;
+}
+
 async function rollTrait(table) {
   // Re-roll a trait that can't stack any further (Koronus Bestiary p.139)
   for (let attempt = 0; attempt < 20; attempt++) {
     const doc = await fromUuid((await rollTable(table)).documentUuid);
     if (doc instanceof RollTable) return rollTrait(doc);
-    const trait = traits.get(doc.name) ?? { doc, count: 0 };
-    if (trait.count >= maxStacks(doc)) continue;
-    trait.count++;
-    return traits.set(doc.name, trait);
+    if (addTrait(doc)) return;
   }
 }
 
@@ -122,6 +130,21 @@ await rollTrait(profileTraits);
 await rollTrait(profileTraits);
 await rollTrait(worldTraits);
 if (worldName === "Death World") await rollTrait(worldTraits);
+if (tier === 1 && !profile.swarm) addTrait(findItem(randomFrom(KILLER_TRAITS.filter(name => !traits.has(name)))));
+
+// ---------- Attributes ----------
+const sizeChange = {};
+const randomBonus = {};
+const attributes = {};
+for (const [key, base] of Object.entries(archetype.system.attributes)) {
+  sizeChange[key] = Math.max(size[key] ?? 0, 1 - base); // never below 1
+  randomBonus[key] = (await new Roll(RANDOM_BONUS).evaluate()).total;
+  attributes[key] = { base, rating: sizeChange[key] + randomBonus[key] };
+}
+
+// Only the quickest Predators strike twice: always with Initiative +3, or on a 6 with +2
+const swiftStrike = randomBonus.initiative === 3
+  || (randomBonus.initiative === 2 && (await new Roll("1d6").evaluate()).total === 6);
 
 // ---------- Items ----------
 const faction = findItem(worldName);
@@ -130,7 +153,7 @@ items.push(faction ? toItem(faction) : { name: worldName, type: "faction" });
 
 for (const { id } of [...species.system.abilities.list, ...archetype.system.abilities.list]) {
   const ability = packItems.find(i => i.id === id);
-  if (ability) items.push(toItem(ability));
+  if (ability && (ability.name !== "Swift Strike" || swiftStrike)) items.push(toItem(ability));
 }
 
 const keywords = new Set(["BEAST", "XENOS", worldName.replace(" World", "").toUpperCase()]);
@@ -170,15 +193,6 @@ for (const { doc, count } of traits.values()) {
 }
 
 // ---------- Actor ----------
-const sizeChange = {};
-const randomBonus = {};
-const attributes = {};
-for (const [key, base] of Object.entries(archetype.system.attributes)) {
-  sizeChange[key] = Math.max(size[key] ?? 0, 1 - base); // never below 1
-  randomBonus[key] = (await new Roll(RANDOM_BONUS).evaluate()).total;
-  attributes[key] = { base, rating: sizeChange[key] + randomBonus[key] };
-}
-
 const skills = {};
 for (const [key, base] of Object.entries(archetype.system.skills)) {
   const rating = BEAST_SKILLS.includes(key) ? tier + (key === "weaponSkill" ? profile.weaponSkill : 0) : 0;
@@ -240,7 +254,8 @@ const notes = `
   <p><strong>Rolled:</strong> ${sizeName} ${profileName}, ${worldName}, Tier ${tier}</p>
   ${profile.swarm ? `<p><strong>Mob:</strong> ${rolledSize.mob}</p>` : `<p><strong>Size:</strong> ${listChanges(sizeChange)}</p>`}
   <p><strong>Random extras:</strong> ${listChanges(randomBonus)}</p>
-  <p><strong>Traits:</strong> ${traitList}</p>`;
+  <p><strong>Traits:</strong> ${traitList}</p>
+  ${actor.items.getName("Swift Strike") ? `<p><strong>Swift Strike:</strong> from Initiative +${randomBonus.initiative}</p>` : ""}`;
 
 // The system doesn't work these out for Threats. Corebook p.37: Wounds = Tier x2 + Toughness, Shock = Willpower + Tier.
 // Each creature in a Mob has 1 Wound (p.325).

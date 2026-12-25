@@ -1,4 +1,4 @@
-// MACRO: Fauna Data Repair (run once, as GM)
+// MACRO: Fauna Data Repair (run as GM)
 // Fixes the Flora & Fauna compendiums in place. Safe to run again: anything already fixed is left alone.
 
 const itemPack = game.packs.get("tg-taff.items");
@@ -12,6 +12,30 @@ await tablePack.configure({ locked: false });
 const items = await itemPack.getDocuments();
 const findItem = name => items.find(i => i.name === name);
 const report = [];
+
+// What the beast weapons roll when they're added to a Threat, by script name.
+// The swarm weapon is left out, because a Mob's extra dice do that work.
+const WEAPON_ROLLS = {
+  // 1d3 + 4, on top of Strength
+  "Random Base Damage": `const rating = Math.floor(CONFIG.Dice.randomUniform() * 3) + 5;
+await this.item.update({ "system.damage.base": rating });`,
+
+  // 1d3 + 1
+  "Random ED Damage": `const rating = Math.floor(CONFIG.Dice.randomUniform() * 3) + 2;
+await this.item.update({ "system.damage.ed.base": rating });`,
+
+  "Random AP": `const ranges = {
+    "tiny": [-2, -2],
+    "small": [-2, -2],
+    "average": [-1, 0],
+    "large": [-3, -1],
+    "huge": [-4, -2],
+    "gargantuan": [-4, -3]
+};
+const [min, max] = ranges[this.actor?.system.combat?.size] || ranges["average"];
+const rating = Math.floor(CONFIG.Dice.randomUniform() * (max - min + 1)) + min;
+await this.item.update({ "system.damage.ap.base": rating });`
+};
 
 async function fixItem(item, changes, note) {
   await item.update(changes);
@@ -83,6 +107,15 @@ try {
   const silicate = findItem("Silicate");
   const description = silicate.system.description.replace("@UUID[Item.kujABpqkTzfiFkxc]", `@UUID[${findItem("Natural Armour").uuid}]`);
   if (description !== silicate.system.description) await fixItem(silicate, { "system.description": description }, "Natural Armour link repaired");
+
+  // ---------- Weapons ----------
+  for (const weapon of ["Claws or Fangs", "Sharp Claws or Fangs", "Beak or Talons", "Hooves, Horns, or Heavy Paws"]) {
+    await fixEffect(weapon, weapon, "new damage, ED and AP rolls", data => {
+      const outdated = data.system.scriptData.filter(s => WEAPON_ROLLS[s.label] && WEAPON_ROLLS[s.label] !== s.script);
+      for (const script of outdated) script.script = WEAPON_ROLLS[script.label];
+      return outdated.length > 0;
+    });
+  }
 
   // ---------- Jungle World ----------
   if (!findItem("Jungle World")) {
